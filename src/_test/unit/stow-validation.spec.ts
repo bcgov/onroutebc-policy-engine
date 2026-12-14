@@ -555,6 +555,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
       numberOfTires: number,
       axleWeight: number,
       shouldFail: boolean,
+      numberOfAxles?: number,
     ) => {
       const permit = getDatedPermit();
       permit.permitData.vehicleDetails.vehicleSubType = vehicleSubType;
@@ -580,15 +581,18 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
         },
       ];
 
-      permit.permitData.vehicleConfiguration.axleConfiguration[
-        axleIndex
-      ].tireSize = tireSize;
-      permit.permitData.vehicleConfiguration.axleConfiguration[
-        axleIndex
-      ].numberOfTires = numberOfTires;
-      permit.permitData.vehicleConfiguration.axleConfiguration[
-        axleIndex
-      ].axleUnitWeight = axleWeight;
+      const targetAxle =
+        permit.permitData.vehicleConfiguration.axleConfiguration[axleIndex];
+      targetAxle.tireSize = tireSize;
+      targetAxle.numberOfTires = numberOfTires;
+      targetAxle.axleUnitWeight = axleWeight;
+
+      if (numberOfAxles !== undefined) {
+        targetAxle.numberOfAxles = numberOfAxles;
+        if (numberOfAxles > 1 && !targetAxle.axleSpread) {
+          targetAxle.axleSpread = 150;
+        }
+      }
 
       const validationResult = await policy.validate(permit);
 
@@ -610,8 +614,120 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
       }
     };
 
-    describe('Standard Vehicle Steer Axle (Rate Limit & Single Steer Cap)', () => {
-      it('should pass exactly at the 9,100 kg limit - 445mm', async () => {
+    describe('Standard Tire Sizes & Decimal / Floating-Point Precision', () => {
+      it('should preserve decimal tire sizes in policy standardTireSizes without rounding', () => {
+        const standardTireSizes = policy.getStandardTireSizes();
+
+        expect(standardTireSizes).toEqual(
+          expect.arrayContaining([
+            { name: '279.4 (11")', size: 279.4 }
+          ]),
+        );
+      });
+
+      it('should pass at 5,588 kg for 279.4mm with 2 wheels on steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          279.4,
+          2,
+          5588,
+          false,
+        );
+      });
+
+      it('should fail just above 5,588 kg for 279.4mm with 2 wheels on steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          279.4,
+          2,
+          5589,
+          true,
+        );
+      });
+
+
+      it('should avoid floating-point drift at 7,360 kg for 368mm with 2 wheels on steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          368,
+          2,
+          7360,
+          false,
+        );
+      });
+
+      it('should fail just above 7,360 kg for 368mm with 2 wheels on steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          368,
+          2,
+          7361,
+          true,
+        );
+      });
+
+      it('should avoid floating-point drift at 7,860 kg for 393mm with 2 wheels on steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          393,
+          2,
+          7860,
+          false,
+        );
+      });
+    });
+
+    describe('Standard Vehicle Steer Axle (Rate Limit, Single Steer Cap & Tandem Steer)', () => {
+      it('should pass at 100 kg/cm rate boundary - 315mm (6,300 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          315,
+          2,
+          6300,
+          false,
+        );
+      });
+
+      it('should fail just above 100 kg/cm rate boundary - 315mm (6,301 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          315,
+          2,
+          6301,
+          true,
+        );
+      });
+
+      it('should pass at 100 kg/cm rate boundary - 385mm (7,700 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          385,
+          2,
+          7700,
+          false,
+        );
+      });
+
+      it('should fail just above 100 kg/cm rate boundary - 385mm (7,701 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          385,
+          2,
+          7701,
+          true,
+        );
+      });
+
+      it('should pass exactly at the 9,100 kg single steer exemption - 445mm', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
           0,
@@ -621,7 +737,8 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           false,
         );
       });
-      it('should fail just above the 9,100 kg limit - 445mm', async () => {
+
+      it('should fail just above the 9,100 kg single steer exemption - 445mm', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
           0,
@@ -631,16 +748,26 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           true,
         );
       });
-      it('should fail just above the 8900 kg limit for non-steering axles - 445mm', async () => {
+
+      it('should pass at 8,900 kg and fail at 8,901 kg for 2-wheel non-steering axle - 445mm', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
           1,
           445,
           2,
-          9101,
+          8900,
+          false,
+        );
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          1,
+          445,
+          2,
+          8901,
           true,
         );
       });
+
       it('should pass at 9,100 kg/axle single steer cap limit - 457mm', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -651,6 +778,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           false,
         );
       });
+
       it('should fail just above 9,100 kg/axle single steer cap limit - 457mm', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -659,6 +787,55 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           2,
           9101,
           true,
+        );
+      });
+
+      // ORV2-6001: Tandem steer must use 100 kg/cm (17,800 kg for 4 tires), not the 9,100 kg single steer cap.
+      it('should allow up to 17,800 kg for tandem steer Truck Tractor with 445mm tires (4 wheels)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          445,
+          4,
+          17800,
+          false,
+          2,
+        );
+      });
+
+      it('should fail above 17,800 kg for tandem steer Truck Tractor with 445mm tires (4 wheels)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.TRUCK_TRACTORS.id,
+          0,
+          445,
+          4,
+          17801,
+          true,
+          2,
+        );
+      });
+
+      it('should allow up to 17,800 kg for tandem steer Picker Truck Tractor with 445mm tires (4 wheels)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.PICKER_TRUCK_TRACTORS.id,
+          0,
+          445,
+          4,
+          17800,
+          false,
+          2,
+        );
+      });
+
+      it('should fail above 17,800 kg for tandem steer Picker Truck Tractor with 445mm tires (4 wheels)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.PICKER_TRUCK_TRACTORS.id,
+          0,
+          445,
+          4,
+          17801,
+          true,
+          2,
         );
       });
     });
@@ -674,6 +851,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           false,
         );
       });
+
       it('should fail just above limit for tires >=445mm (rate limit binding)', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -684,6 +862,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           true,
         );
       });
+
       it('should pass at limit for tires >=445mm (cap binding - 4,550 kg/tire)', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -694,6 +873,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           false,
         );
       });
+
       it('should fail just above limit for tires >=445mm (cap binding - 4,550 kg/tire)', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -704,6 +884,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           true,
         );
       });
+
       it('should pass at cap limit for tires <=444mm (3,000 kg/tire)', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -714,6 +895,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           false,
         );
       });
+
       it('should fail just above cap limit for tires <=444mm (3,000 kg/tire)', async () => {
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -727,7 +909,7 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
     });
 
     describe('ORV2-5903 grandfathered TPS tire limit', () => {
-      it('should allow the exact TPS configuration during permit validation', async () => {
+      it('should allow the exact TPS configuration up to 23,000 kg during permit validation', async () => {
         // TPS allowed this configuration. ORV2-5903 keeps it as a grandfathered case.
         await testTireLoadResult(
           POWER_UNITS.TRUCK_TRACTORS.id,
@@ -741,7 +923,51 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
     });
 
     describe('Crane - All Terrain (CRANEAT)', () => {
-      it('should pass at limit for tires >=520mm', async () => {
+      it('should pass at 11,000 kg flat exception for 520mm tires on steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_ALL_TERRAIN.id,
+          0,
+          520,
+          2,
+          11000,
+          false,
+        );
+      });
+
+      it('should fail just above 11,000 kg limit for 520mm tires on steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_ALL_TERRAIN.id,
+          0,
+          520,
+          2,
+          11001,
+          true,
+        );
+      });
+
+      it('should pass at 11,000 kg flat for 520mm tires on non-steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_ALL_TERRAIN.id,
+          1,
+          520,
+          2,
+          11000,
+          false,
+        );
+      });
+
+      it('should fail just above 11,000 kg limit for 520mm tires on non-steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_ALL_TERRAIN.id,
+          1,
+          520,
+          2,
+          11001,
+          true,
+        );
+      });
+
+      it('should pass at 11,000 kg limit for tires >=520mm (550mm & 609mm)', async () => {
         await testTireLoadResult(
           POWER_UNITS.CRANES_ALL_TERRAIN.id,
           0,
@@ -751,20 +977,62 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           false,
         );
       });
-      it('should fail just above limit for tires >=520mm', async () => {
+
+      it('should fail just above 11,000 kg limit for tires >=520mm', async () => {
         await testTireLoadResult(
           POWER_UNITS.CRANES_ALL_TERRAIN.id,
           0,
           550,
           2,
           11001,
+          true,
+        );
+      });
+
+      it('should fall back to 100 kg/cm rate for tires <520mm (508mm => 10,160 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_ALL_TERRAIN.id,
+          0,
+          508,
+          2,
+          10160,
+          false,
+        );
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_ALL_TERRAIN.id,
+          0,
+          508,
+          2,
+          10161,
           true,
         );
       });
     });
 
     describe('Crane - Mobile (CRANEMB)', () => {
-      it('should pass at limit for non-steer axle tires >=520mm', async () => {
+      it('should pass at 11,000 kg limit for non-steer axle tires at 520mm', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_MOBILE.id,
+          1,
+          520,
+          2,
+          11000,
+          false,
+        );
+      });
+
+      it('should fail just above 11,000 kg limit for non-steer axle tires at 520mm', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_MOBILE.id,
+          1,
+          520,
+          2,
+          11001,
+          true,
+        );
+      });
+
+      it('should pass at 11,000 kg limit for non-steer axle tires >=520mm (550mm)', async () => {
         await testTireLoadResult(
           POWER_UNITS.CRANES_MOBILE.id,
           1,
@@ -774,40 +1042,125 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           false,
         );
       });
-      it('should fail just above limit for non-steer axle tires >=520mm', async () => {
+
+      it('should fail just above 11,000 kg limit for non-steer axle tires >=520mm (550mm)', async () => {
         await testTireLoadResult(
           POWER_UNITS.CRANES_MOBILE.id,
           1,
           550,
           2,
           11001,
+          true,
+        );
+      });
+
+      it('should fall back to 100 kg/cm rate for non-steer axle tires <520mm (508mm => 10,160 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_MOBILE.id,
+          1,
+          508,
+          2,
+          10160,
+          false,
+        );
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_MOBILE.id,
+          1,
+          508,
+          2,
+          10161,
+          true,
+        );
+      });
+
+      it('should apply standard single steer 9,100 kg cap on steer axle for Mobile Crane', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_MOBILE.id,
+          0,
+          520,
+          2,
+          9100,
+          false,
+        );
+        await testTireLoadResult(
+          POWER_UNITS.CRANES_MOBILE.id,
+          0,
+          520,
+          2,
+          9101,
           true,
         );
       });
     });
 
     describe('Rubber Tired Loaders (RBTRLDR)', () => {
-      it('should pass at 11,000 kg/axle limit for tires >=520mm and <600mm', async () => {
+      it('should pass at 11,000 kg/axle limit for 520mm tires', async () => {
         await testTireLoadResult(
           POWER_UNITS.RUBBER_TIRED_LOADERS.id,
           0,
+          520,
+          2,
+          11000,
+          false,
+        );
+      });
+
+      it('should fail just above 11,000 kg/axle limit for 520mm tires', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          0,
+          520,
+          2,
+          11001,
+          true,
+        );
+      });
+
+      it('should pass at 11,000 kg/axle limit for tires >=520mm and <600mm on non-steer axle', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          1,
           550,
           2,
           11000,
           false,
         );
       });
-      it('should fail just above 11,000 kg/axle limit for tires >=520mm and <600mm', async () => {
+
+      it('should fail just above 11,000 kg/axle limit for tires >=520mm and <600mm on non-steer axle', async () => {
         await testTireLoadResult(
           POWER_UNITS.RUBBER_TIRED_LOADERS.id,
-          0,
+          1,
           550,
           2,
           11001,
           true,
         );
       });
-      it('should pass at 12,000 kg/axle limit for tires >=600mm', async () => {
+
+      it('should pass at 12,000 kg/axle limit for 600mm tires', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          0,
+          600,
+          2,
+          12000,
+          false,
+        );
+      });
+
+      it('should fail just above 12,000 kg/axle limit for 600mm tires', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          0,
+          600,
+          2,
+          12001,
+          true,
+        );
+      });
+
+      it('should pass at 12,000 kg/axle limit for tires >=600mm (609mm & 711.2mm)', async () => {
         await testTireLoadResult(
           POWER_UNITS.RUBBER_TIRED_LOADERS.id,
           0,
@@ -816,14 +1169,69 @@ describe('Single Trip Overweight Policy Configuration Validator', () => {
           12000,
           false,
         );
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          1,
+          711.2,
+          2,
+          12000,
+          false,
+        );
       });
-      it('should fail just above 12,000 kg/axle limit for tires >=600mm', async () => {
+
+      it('should fail just above 12,000 kg/axle limit for tires >=600mm (609mm & 711.2mm)', async () => {
         await testTireLoadResult(
           POWER_UNITS.RUBBER_TIRED_LOADERS.id,
           0,
           609,
           2,
           12001,
+          true,
+        );
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          1,
+          711.2,
+          2,
+          12001,
+          true,
+        );
+      });
+
+      it('should fall back to 110 kg/cm rate for tires <520mm (445mm => 9,790 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          0,
+          445,
+          2,
+          9790,
+          false,
+        );
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          0,
+          445,
+          2,
+          9791,
+          true,
+        );
+      });
+
+      it('should avoid floating-point drift at 110 kg/cm for 368mm tires (8,096 kg)', async () => {
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          0,
+          368,
+          2,
+          8096,
+          false,
+        );
+        await testTireLoadResult(
+          POWER_UNITS.RUBBER_TIRED_LOADERS.id,
+          0,
+          368,
+          2,
+          8097,
           true,
         );
       });

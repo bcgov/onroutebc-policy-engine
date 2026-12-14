@@ -4567,6 +4567,43 @@ export const data: PolicyDefinition = {
         displayCodePrefix: 'MC',
         displayCodeSteerAxle: 'S',
         displayCodeDriveAxle: 'A',
+        defaultWeightDimensions: [
+          {
+            axles: 11,
+            saLegal: 9100,
+            saPermittable: 11000,
+            daLegal: 9100,
+            daPermittable: 11000,
+          },
+          {
+            axles: 12,
+            saLegal: 9100,
+            saPermittable: 12000,
+            daLegal: 17000,
+            daPermittable: 23000,
+          },
+          {
+            axles: 13,
+            saLegal: 9100,
+            saPermittable: 12000,
+            daLegal: 24000,
+            daPermittable: 28000,
+          },
+          {
+            axles: 23,
+            saLegal: 15200,
+            saPermittable: 17000,
+            daLegal: 24000,
+            daPermittable: 28000,
+          },
+          {
+            axles: 33,
+            saLegal: 24000,
+            saPermittable: 24000,
+            daLegal: 24000,
+            daPermittable: 28000,
+          },
+        ],
         interaxleSpacings: [
           {
             axles: [11, 12, 13, 21, 22, 23, 31, 32, 33],
@@ -5145,7 +5182,7 @@ export const data: PolicyDefinition = {
           {
             axles: 11,
             saLegal: 9100,
-            saPermittable: 9100,
+            saPermittable: 12000,
             daLegal: 9100,
             daPermittable: 12000,
           },
@@ -12603,11 +12640,11 @@ export const data: PolicyDefinition = {
     },
     {
       name: '279.4 (11")',
-      size: 279,
+      size: 279.4,
     },
     {
       name: '304.8 (12")',
-      size: 305,
+      size: 304.8,
     },
     {
       name: '315 (12.4")',

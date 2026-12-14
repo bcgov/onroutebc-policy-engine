@@ -1067,44 +1067,24 @@ export function CheckMinDriveAxleWeight(
 }
 
 /**
- * Validates maximum tire load capacity for each axle unit based on tire size and count.
+ * Validates maximum tire load capacity for each axle unit based on vehicle type,
+ * axle position, tire size, and tire count.
  *
- * This function performs tire load validation for all axle units in a vehicle configuration.
- * It checks that the weight on each axle unit does not exceed the maximum load capacity
- * of the tires based on their size and quantity. The validation uses different rules for
- * steer axles versus non-steer axles.
+ * Special vehicles:
+ * - Rubber Tired Loader (all axle units): 110 kg/cm rate; ≥520mm capped at 11,000 kg/axle; ≥600mm capped at 12,000 kg/axle
+ * - Crane - All Terrain (all axle units): 100 kg/cm rate; ≥520mm capped at 11,000 kg/axle
+ * - Mobile Crane (non-steering axle units): 100 kg/cm rate; ≥520mm capped at 11,000 kg/axle
  *
- * For steer axles:
- * - Tire size must not exceed 455mm
- * - For tires ≥445mm: Maximum weight is 9,100kg
- * - For tires <445mm: Maximum weight is calculated as (number of tires × tire size × 10)
- *
- * For non-steer axles:
- * - For tires ≥445mm: Maximum weight is (number of tires × 3,850kg)
- * - For tires >300mm and <445mm: Maximum weight is (number of tires × 3,000kg)
- * - For tires ≤300mm: Maximum weight is (number of tires × tire size × 10)
+ * All other vehicles (and Mobile Crane steering axles):
+ * - Steer axles: 100 kg/cm rate; single steer ≥445mm capped at 9,100 kg/axle (445mm 2-wheel exemption up to 9,100 kg)
+ * - Non-steer axles: 100 kg/cm rate; ≥445mm capped at 4,550 kg/tire; ≤444mm capped at 3,000 kg/tire
+ *   (Grandfathered TPS exception: tandem non-steer, 279.4mm/279mm, 8 wheels up to 23,000 kg)
  *
  * @param _policy - The policy instance (unused in this check, but required by PolicyCheck type)
- * @param _vehicleConfiguration - Vehicle configuration (unused in this check, but required by PolicyCheck type)
+ * @param _vehicleConfiguration - Vehicle configuration (power unit type at index 0)
  * @param axleConfiguration - Array of axle configurations containing tire size, tire count, and weight information
  * @returns Array of PolicyCheckResult objects, with individual axle unit results for failures
  *          or a single group result for successful validation
- *
- * @example
- * // For a vehicle with valid tire loads
- * const results = CheckMaxTireLoad(policy, [POWER_UNITS.TRUCK_TRACTORS.id], [
- *   { tireSize: 445, numberOfTires: 2, axleUnitWeight: 8000 },  // Steer axle: 8000kg ≤ 9100kg (pass)
- *   { tireSize: 445, numberOfTires: 8, axleUnitWeight: 30000 }  // Drive axle: 30000kg ≤ 30800kg (pass)
- * ]);
- * // Returns single pass result for all axle units
- *
- * @example
- * // For a vehicle with invalid tire loads
- * const results = CheckMaxTireLoad(policy, [POWER_UNITS.TRUCK_TRACTORS.id], [
- *   { tireSize: 460, numberOfTires: 2, axleUnitWeight: 8000 },  // Steer axle: tire size > 455mm (fail)
- *   { tireSize: 445, numberOfTires: 8, axleUnitWeight: 32000 }  // Drive axle: 32000kg > 30800kg (fail)
- * ]);
- * // Returns individual fail results for each axle unit
  *
  * @see PolicyCheck
  * @see AxleUnitPolicyCheckResult
@@ -1149,7 +1129,9 @@ export function CheckMaxTireLoad(
     rateKgPerCm: number,
     capWeight?: number,
   ): boolean => {
-    const rateLimitWeight = (tireSize / 10) * rateKgPerCm * numberOfTires;
+    // Convert rateKgPerCm to kg/mm instead of dividing tireSize by 10 to avoid
+    // floating-point drift on tire sizes like 368 mm and 393 mm.
+    const rateLimitWeight = tireSize * (rateKgPerCm / 10) * numberOfTires;
     const maxAllowedWeight =
       capWeight !== undefined
         ? Math.min(rateLimitWeight, capWeight)
@@ -1177,73 +1159,70 @@ export function CheckMaxTireLoad(
     const isSteeringAxle = index === 0;
 
     /**
-     * Rubber Tired Loader
+     * Rubber Tired Loader (@orv2-5472-6)
      *
-     * All axle units — rate 110 kg/cm; lower of rate or cap is binding:
-     *   >=600 mm => min(110 kg/cm rate, 12,000 kg/axle)
-     *   >=520 mm => min(110 kg/cm rate, 11,000 kg/axle)
-     *
-     * For RTL the 110 kg/cm rate always yields more than the cap at these
-     * tire sizes (e.g. 520mm * 110 * 2 = 11,440 > 11,000), so the cap
-     * will always be the binding constraint in practice.
+     * All axle units:
+     *   >=600 mm => 12,000 kg/axle
+     *   >=520 mm => 11,000 kg/axle
+     *   <520 mm  => 110 kg/cm rate
      */
     if (isRubberTiredLoader) {
       if (tireSize >= 600) {
-        if (
-          exceedsRateOrCapLimit(axleWeight, tireSize, numberOfTires, 110, 12000)
-        ) {
+        if (axleWeight > 12000) {
           addFailResult(axleUnit);
         }
       } else if (tireSize >= 520) {
-        if (
-          exceedsRateOrCapLimit(axleWeight, tireSize, numberOfTires, 110, 11000)
-        ) {
+        if (axleWeight > 11000) {
           addFailResult(axleUnit);
         }
+      } else if (
+        exceedsRateOrCapLimit(axleWeight, tireSize, numberOfTires, 110)
+      ) {
+        addFailResult(axleUnit);
       }
 
       return;
     }
 
     /**
-     * Crane - All Terrain
+     * Crane - All Terrain (@orv2-5472-4)
      *
-     * All axle units — rate 100 kg/cm; lower of rate or cap is binding:
-     *   >=520 mm => min(100 kg/cm rate, 11,000 kg/axle)
-     *
-     * For tires where the rate yields less than the cap
-     * (e.g. 520mm * 100 * 2 = 10,400 < 11,000), the rate is binding.
-     * For tires where the rate yields more than the cap
-     * (e.g. 609mm * 100 * 2 = 12,180 > 11,000), the cap is binding.
+     * All axle units:
+     *   >=520 mm => 11,000 kg/axle (exception to 100 kg/cm rate)
+     *   <520 mm  => standard 100 kg/cm rate
      */
     if (isAllTerrainCrane) {
       if (tireSize >= 520) {
-        if (
-          exceedsRateOrCapLimit(axleWeight, tireSize, numberOfTires, 100, 11000)
-        ) {
+        if (axleWeight > 11000) {
           addFailResult(axleUnit);
         }
+      } else if (
+        exceedsRateOrCapLimit(axleWeight, tireSize, numberOfTires, 100)
+      ) {
+        addFailResult(axleUnit);
       }
 
       return;
     }
 
     /**
-     * Mobile Crane
+     * Mobile Crane (@orv2-5472-5)
      *
-     * Non-steering axle units only — rate 100 kg/cm; lower of rate or cap is binding:
-     *   >=520 mm => min(100 kg/cm rate, 11,000 kg/axle)
+     * Non-steering axle units only:
+     *   >=520 mm => 11,000 kg/axle (exception to 100 kg/cm rate)
+     *   <520 mm  => standard 100 kg/cm rate
      *
-     * Same rate/cap interaction as Crane - All Terrain above.
      * Steering axle falls through to the standard steer axle rules below.
      */
     if (isMobileCrane && !isSteeringAxle) {
       if (tireSize >= 520) {
-        if (
-          exceedsRateOrCapLimit(axleWeight, tireSize, numberOfTires, 100, 11000)
-        ) {
+        if (axleWeight > 11000) {
           addFailResult(axleUnit);
         }
+      } else if (
+        exceedsRateOrCapLimit(axleWeight, tireSize, numberOfTires, 100)
+      ) {
+        addFailResult(axleUnit);
       }
 
       return;
@@ -1254,20 +1233,23 @@ export function CheckMaxTireLoad(
      * (steering), Rubber Tired Loader
      *
      * Rate 100 kg/cm; lower of rate or cap is binding:
-     *   <445 mm  => rate only (no cap)
-     *   >=445 mm => min(100 kg/cm rate, 9,100 kg/axle)
+     *   <445 mm                => rate only (no cap)
+     *   >=445 mm (single only) => min(100 kg/cm rate, 9,100 kg/axle)
+     *   >=445 mm (tandem)      => rate only (no cap)
      */
     if (isSteeringAxle) {
-      //Exemption: 445 mm tires on a 2-wheel steer axle are permitted up to 9,100 kg. We handle this explicitly tobypass the 100 kg/cm rate calculation.
-      if (tireSize === 445 && numberOfTires === 2) {
+      const isSingleSteer = ac.numberOfAxles === 1;
+
+      // Exemption: 445 mm tires on a 2-wheel steer axle are permitted up to 9,100 kg.
+      // Bypass the 100 kg/cm rate calculation (44.5 * 100 * 2 = 8,900 kg).
+      if (isSingleSteer && tireSize === 445 && numberOfTires === 2) {
         if (axleWeight > 9100) {
           addFailResult(axleUnit);
         }
         return;
       }
 
-      // For all other steering axle tires, apply standard rate limits and caps
-      const capWeight = tireSize >= 445 ? 9100 : undefined;
+      const capWeight = isSingleSteer && tireSize >= 445 ? 9100 : undefined;
 
       if (
         exceedsRateOrCapLimit(
@@ -1283,6 +1265,7 @@ export function CheckMaxTireLoad(
 
       return;
     }
+
     // ORV2-5903 keeps this exact configuration as a grandfathered TPS case.
     const hasGrandfatheredTpsTireSize = tireSize === 279.4 || tireSize === 279;
     const hasGrandfatheredTpsTireLimit =
